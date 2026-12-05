@@ -24,7 +24,8 @@ describe('LevelGenerator', () => {
       stacks.flat().forEach((c) => counts.set(c, (counts.get(c) ?? 0) + 1));
       expect(counts.size).toBe(level.colorCount);
       counts.forEach((n) => expect(n).toBe(level.capacity));
-      expect(solve(stacks, level.capacity, 300_000).solved).toBe(true);
+      expect(level.capacities).toHaveLength(level.vials.length);
+      expect(solve(stacks, level.capacity, 300_000, level.capacities).solved).toBe(true);
     }
   });
 
@@ -41,6 +42,19 @@ describe('LevelGenerator', () => {
     expect(generator.generate(50).capacity).toBeGreaterThanOrEqual(5);
     expect(generator.generate(3).hiddenRatio).toBe(0);
     expect(generator.generate(20).hiddenRatio).toBeGreaterThan(0);
+  });
+
+  it('introduces smaller spare vials from level 10, always empty and solvable', () => {
+    const mixed = Array.from({ length: 60 }, (_, i) => generator.generate(i + 1)).filter((l) =>
+      l.capacities.some((c) => c < l.capacity),
+    );
+    expect(mixed.length).toBeGreaterThan(5);
+    for (const level of mixed) {
+      expect(level.index).toBeGreaterThanOrEqual(10);
+      level.capacities.forEach((c, i) => {
+        if (c < level.capacity) expect(level.vials[i]).toHaveLength(0);
+      });
+    }
   });
 
   it('keeps the top layer of every vial visible', () => {

@@ -4,6 +4,8 @@
  * It answers two questions: "is this deal solvable?" (used by the level generator)
  * and "what is a good next move?" (used by the hint and auto-play powers).
  * Hidden layers are irrelevant here: the solver always sees the true colours.
+ * Vials may have different capacities; a colour is sorted once all its
+ * `unitsPerColor` layers share one vial.
  */
 import type { ColorStack, Move } from './types';
 
@@ -33,33 +35,52 @@ export function topRun(stack: readonly number[]): number {
   return run;
 }
 
-export function isSortedState(stacks: readonly (readonly number[])[], capacity: number): boolean {
-  return stacks.every((s) => s.length === 0 || (s.length === capacity && isUniform(s)));
+/** Every vial is empty or holds all `unitsPerColor` layers of a single colour. */
+export function isSortedState(stacks: readonly (readonly number[])[], unitsPerColor: number): boolean {
+  return stacks.every((s) => s.length === 0 || (s.length === unitsPerColor && isUniform(s)));
 }
 
-export function countCompleted(stacks: readonly (readonly number[])[], capacity: number): number {
-  return stacks.filter((s) => s.length === capacity && isUniform(s)).length;
+export function countCompleted(stacks: readonly (readonly number[])[], unitsPerColor: number): number {
+  return stacks.filter((s) => s.length === unitsPerColor && isUniform(s)).length;
 }
 
-/** Legal moves, best first. Symmetric moves into several empty vials are collapsed into one. */
-function candidateMoves(stacks: readonly ColorStack[], capacity: number): Candidate[] {
+const uniformCapacities = (count: number, capacity: number): number[] => Array<number>(count).fill(capacity);
+
+/**
+ * Legal moves, best first. Moves into several empty vials of the same size are
+ * symmetric, so only the first such vial is tried.
+ */
+function candidateMoves(
+  stacks: readonly ColorStack[],
+  unitsPerColor: number,
+  capacities: readonly number[],
+): Candidate[] {
   const moves: Candidate[] = [];
-  const firstEmpty = stacks.findIndex((s) => s.length === 0);
+  const firstEmptyBySize = new Map<number, number>();
+  stacks.forEach((s, i) => {
+    const cap = capacities[i] as number;
+    if (!s.length && !firstEmptyBySize.has(cap)) firstEmptyBySize.set(cap, i);
+  });
+
   stacks.forEach((src, from) => {
     if (!src.length) return;
     const srcUniform = isUniform(src);
-    if (srcUniform && src.length === capacity) return;
+    if (srcUniform && src.length === unitsPerColor) return;
     const color = src[src.length - 1];
     const run = topRun(src);
     stacks.forEach((dst, to) => {
       if (to === from) return;
+      const free = (capacities[to] as number) - dst.length;
       if (!dst.length) {
-        // Moving an already-uniform vial into an empty one never helps.
-        if (to === firstEmpty && !srcUniform) moves.push({ from, to, amount: run, score: 0 });
+        if (firstEmptyBySize.get(capacities[to] as number) !== to) return;
+        // Moving a uniform vial into an empty one of the same size never helps.
+        if (srcUniform && capacities[to] === capacities[from]) return;
+        const amount = Math.min(run, free);
+        moves.push({ from, to, amount, score: amount < run ? -1 : 0 });
         return;
       }
-      if (dst[dst.length - 1] !== color || dst.length >= capacity) return;
-      const amount = Math.min(run, capacity - dst.length);
+      if (dst[dst.length - 1] !== color || free <= 0) return;
+      const amount = Math.min(run, free);
       let score = amount < run ? -2 : 3;
       if (isUniform(dst)) score += 2;
       if (amount === src.length) score += 1;
@@ -69,17 +90,22 @@ function candidateMoves(stacks: readonly ColorStack[], capacity: number): Candid
   return moves.sort((a, b) => b.score - a.score);
 }
 
-/** Order-independent key: two boards that differ only by vial order are the same state. */
-const stateKey = (stacks: readonly ColorStack[]): string =>
+/** Order-independent key: boards differing only by the order of equal-sized vials are the same state. */
+const stateKey = (stacks: readonly ColorStack[], capacities: readonly number[]): string =>
   stacks
-    .map((s) => s.join(','))
+    .map((s, i) => `${capacities[i]}:${s.join(',')}`)
     .sort()
     .join('|');
 
+/**
+ * @param unitsPerColor layers of each colour (also the standard vial capacity)
+ * @param capacities per-vial capacity; defaults to `unitsPerColor` for every vial
+ */
 export function solve(
   start: readonly (readonly number[])[],
-  capacity: number,
+  unitsPerColor: number,
   nodeLimit = 50_000,
+  capacities: readonly number[] = uniformCapacities(start.length, unitsPerColor),
 ): SolveResult {
   const stacks: ColorStack[] = start.map((s) => s.slice());
   const seen = new Set<string>();
@@ -88,20 +114,21 @@ export function solve(
   let aborted = false;
 
   const transfer = (from: number, to: number, amount: number) => {
-    for (let q = 0; q < amount; q++)
-      (stacks[to] as ColorStack).push((stacks[from] as ColorStack).pop() as number);
+    const src = stacks[from] as ColorStack;
+    const dst = stacks[to] as ColorStack;
+    for (let q = 0; q < amount; q++) dst.push(src.pop() as number);
   };
 
   const dfs = (): boolean => {
-    if (isSortedState(stacks, capacity)) return true;
+    if (isSortedState(stacks, unitsPerColor)) return true;
     if (++nodes > nodeLimit) {
       aborted = true;
       return false;
     }
-    const key = stateKey(stacks);
+    const key = stateKey(stacks, capacities);
     if (seen.has(key)) return false;
     seen.add(key);
-    for (const { from, to, amount } of candidateMoves(stacks, capacity)) {
+    for (const { from, to, amount } of candidateMoves(stacks, unitsPerColor, capacities)) {
       transfer(from, to, amount);
       path.push({ from, to });
       if (dfs()) return true;
@@ -122,20 +149,21 @@ export function solve(
  */
 export function prefixUntilNextCompletion(
   start: readonly (readonly number[])[],
-  capacity: number,
+  unitsPerColor: number,
   path: readonly Move[],
+  capacities: readonly number[] = uniformCapacities(start.length, unitsPerColor),
 ): Move[] {
   const stacks: ColorStack[] = start.map((s) => s.slice());
-  const initial = countCompleted(stacks, capacity);
+  const initial = countCompleted(stacks, unitsPerColor);
   const prefix: Move[] = [];
   for (const move of path) {
     const src = stacks[move.from] as ColorStack;
     const dst = stacks[move.to] as ColorStack;
     const color = src[src.length - 1];
-    while (src.length && src[src.length - 1] === color && dst.length < capacity)
-      dst.push(src.pop() as number);
+    const cap = capacities[move.to] as number;
+    while (src.length && src[src.length - 1] === color && dst.length < cap) dst.push(src.pop() as number);
     prefix.push(move);
-    if (countCompleted(stacks, capacity) > initial) break;
+    if (countCompleted(stacks, unitsPerColor) > initial) break;
   }
   return prefix;
 }

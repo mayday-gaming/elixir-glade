@@ -16,7 +16,12 @@ export interface DifficultyProfile {
   readonly preferHarder: boolean;
   /** Rejects deals with too many same-colour neighbours (they play too easily). */
   readonly maxAdjacentPairs: number;
+  /** Capacities of the empty spare vials; smaller spares make the player plan ahead. */
+  readonly spareCapacities: readonly number[];
 }
+
+/** First level where small spare vials can appear. */
+export const SMALL_VIALS_FROM_LEVEL = 10;
 
 export interface DifficultyCurve {
   profileFor(levelIndex: number, rng: Rng): DifficultyProfile;
@@ -31,6 +36,16 @@ export class ProgressiveDifficulty implements DifficultyCurve {
     if (level >= 45) capacity = Math.max(capacity, 5);
     if (level >= 55 && rng() < Math.min(0.5, (level - 50) / 90)) capacity = 6;
 
+    // From level 10 some glades trade a standard spare vial for smaller ones.
+    let spareCapacities: number[] = [capacity, capacity];
+    if (
+      level >= SMALL_VIALS_FROM_LEVEL &&
+      rng() < Math.min(0.6, 0.3 + (level - SMALL_VIALS_FROM_LEVEL) * 0.015)
+    ) {
+      const small = capacity - 1 - Math.floor(rng() * 2);
+      spareCapacities = rng() < 0.5 ? [capacity, small, small] : [capacity, small];
+    }
+
     return {
       colorCount,
       capacity,
@@ -38,6 +53,7 @@ export class ProgressiveDifficulty implements DifficultyCurve {
       candidateCount: level < 6 ? 1 : Math.min(4, 1 + Math.floor(level / 8)),
       preferHarder: level >= 6,
       maxAdjacentPairs: level < 5 ? 3 : 2 + Math.floor(colorCount / 6),
+      spareCapacities,
     };
   }
 }

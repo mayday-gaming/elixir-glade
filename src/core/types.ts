@@ -24,8 +24,10 @@ export interface Level {
   /** 1-based level number. */
   readonly index: number;
   readonly seed: number;
-  /** Layers each vial can hold. */
+  /** Layers of each colour, which is also the capacity of a standard vial. */
   readonly capacity: number;
+  /** Capacity of each vial: spare vials can be smaller than the standard ones. */
+  readonly capacities: readonly number[];
   readonly colorCount: number;
   /** Hex colour per ColorId. */
   readonly palette: readonly string[];
@@ -34,8 +36,8 @@ export interface Level {
   readonly name: string;
   readonly themeIndex: number;
   readonly hueShift: number;
-  /** Length of the solution found while generating — a rough difficulty score. */
-  readonly referenceMoves: number;
+  /** Moves of the solution found while generating: the three-star target. */
+  readonly par: number;
 }
 
 export const cloneVials = (vials: readonly (readonly Layer[])[]): Vial[] =>
