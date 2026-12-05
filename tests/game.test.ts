@@ -21,22 +21,30 @@ class InstantPresenter implements BoardPresenter {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(level = 1) {
+function setup(level = 1, today = '2026-12-05') {
   const bus = new EventBus<GameEvents>();
   const save = createDefaultSave(42);
   save.level = level;
   const repository = new InMemoryProgressRepository(save);
   const events: string[] = [];
+  const wins: GameEvents['level:won'][] = [];
   (['level:won', 'vial:completed', 'vial:rejected', 'power:unavailable'] as const).forEach((e) =>
     bus.on(e, () => events.push(e)),
   );
-  const game = new Game({ bus, repository, presenter: new InstantPresenter(), schedule: (fn) => fn() });
+  bus.on('level:won', (e) => wins.push(e));
+  const game = new Game({
+    bus,
+    repository,
+    presenter: new InstantPresenter(),
+    schedule: (fn) => fn(),
+    today: () => today,
+  });
   game.start();
-  return { game, bus, repository, events };
+  return { game, bus, repository, events, wins };
 }
 
 async function solveCurrentLevel(game: Game) {
-  const { path } = solve(game.board.toColorStacks(), game.board.capacity, 300_000);
+  const { path } = solve(game.board.toColorStacks(), game.board.capacity, 300_000, game.board.capacities);
   for (const { from, to } of path) {
     game.tapVial(from);
     game.tapVial(to);
@@ -111,5 +119,59 @@ describe('Game', () => {
     resumed.start();
     expect(resumed.board.snapshot()).toEqual(snapshot);
     expect(resumed.canUndo).toBe(true);
+  });
+
+  it('counts moves, refunds them on undo and rates the win with stars', async () => {
+    const { game, wins } = setup(1);
+    const [first] = solve(game.board.toColorStacks(), game.board.capacity).path;
+    game.tapVial(first!.from);
+    game.tapVial(first!.to);
+    await flush();
+    expect(game.moveCount).toBe(1);
+    game.usePower('undo');
+    expect(game.moveCount).toBe(0);
+    await solveCurrentLevel(game);
+    expect(wins[0]).toMatchObject({ mode: 'journey', stars: 3, assisted: false });
+    expect(game.bestStars(1)).toBe(3);
+  });
+
+  it('caps the rating at two stars when a charm helps', async () => {
+    const { game, wins } = setup(1);
+    game.usePower('hint');
+    await solveCurrentLevel(game);
+    expect(wins[0]).toMatchObject({ stars: 2, assisted: true });
+  });
+
+  it('plays the daily glade, rewards only the first win of the day, then returns to the journey', async () => {
+    const { game, wins } = setup(5);
+    expect(game.playDaily()).toBe(true);
+    expect(game.mode).toBe('daily');
+    expect(game.level.name).toBe('Radura del giorno');
+    await solveCurrentLevel(game);
+    expect(wins[0]!.mode).toBe('daily');
+    expect(wins[0]!.reward).toBeGreaterThan(0);
+    expect(game.dailyStatus()).toMatchObject({ completed: true });
+    expect(game.journeyLevel).toBe(5);
+
+    await game.nextLevel();
+    expect(game.mode).toBe('journey');
+    expect(game.level.index).toBe(5);
+
+    game.playDaily();
+    await solveCurrentLevel(game);
+    expect(wins[1]!.reward).toBe(0);
+  });
+
+  it('keeps the journey progress while visiting the daily glade', async () => {
+    const { game } = setup(1);
+    const [move] = solve(game.board.toColorStacks(), game.board.capacity).path;
+    game.tapVial(move!.from);
+    game.tapVial(move!.to);
+    await flush();
+    const journey = game.board.snapshot();
+    game.playDaily();
+    game.playJourney();
+    expect(game.board.snapshot()).toEqual(journey);
+    expect(game.moveCount).toBe(1);
   });
 });

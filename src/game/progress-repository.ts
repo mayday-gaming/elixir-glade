@@ -1,22 +1,34 @@
 /**
  * Repository pattern: the game asks for "the save", not for localStorage.
- * Storage failures (private mode, quota, sandboxed frames) never break the game.
+ * Storage failures (private mode, quota, sandboxed frames) never break the game,
+ * and saves from older versions are migrated on load.
  */
 import { randomSalt } from '@/core/random';
 import type { Layer } from '@/core/types';
 import { Economy } from './economy';
+import type { GameMode } from './level-source';
 import { type Inventory, STARTING_INVENTORY, STARTING_PETALS } from './types';
 
+/** An unfinished level, so the player can close the app and resume. */
 export interface SessionState {
-  readonly level: number;
+  /** Level key, see `LevelSource.key`. */
+  readonly key: string;
   readonly vials: Layer[][];
   readonly extraVials: number;
-  readonly usedPower: boolean;
+  /** A charm did part of the work: at most two stars. */
+  readonly assisted: boolean;
+  readonly moves: number;
   readonly history: Layer[][][];
 }
 
+export interface DailyRecord {
+  readonly date: string;
+  readonly stars: number;
+}
+
 export interface SaveData {
-  readonly version: 2;
+  readonly version: 3;
+  /** Next journey level. */
   level: number;
   petals: number;
   inventory: Inventory;
@@ -24,7 +36,12 @@ export interface SaveData {
   soundOn: boolean;
   /** Tutorials / novelty notices already shown. */
   seen: string[];
-  session: SessionState | null;
+  /** Best star rating per journey level. */
+  stars: Record<string, number>;
+  /** Last completed daily glade. */
+  daily: DailyRecord | null;
+  lastMode: GameMode;
+  sessions: Partial<Record<GameMode, SessionState>>;
 }
 
 export interface ProgressRepository {
@@ -43,14 +60,17 @@ export const LEGACY_SAVE_KEY = 'ampolle-incantate-v1';
 
 export function createDefaultSave(salt = randomSalt()): SaveData {
   return {
-    version: 2,
+    version: 3,
     level: 1,
     petals: STARTING_PETALS,
     inventory: { ...STARTING_INVENTORY },
     salt,
     soundOn: true,
     seen: [],
-    session: null,
+    stars: {},
+    daily: null,
+    lastMode: 'journey',
+    sessions: {},
   };
 }
 
@@ -66,7 +86,7 @@ function parseLayers(raw: unknown): Layer[][] | null {
     const layers: Layer[] = [];
     for (const l of vial) {
       if (!isObject(l)) return null;
-      // v2 uses {color, hidden}; v1 used {c, h}.
+      // v2+ uses {color, hidden}; v1 used {c, h}.
       const color = num(l.color ?? l.c, NaN);
       if (!Number.isInteger(color) || color < 0) return null;
       layers.push({ color, hidden: Boolean(l.hidden ?? l.h) });
@@ -76,34 +96,64 @@ function parseLayers(raw: unknown): Layer[][] | null {
   return vials;
 }
 
-function parseSession(raw: unknown): SessionState | null {
+function parseSession(raw: unknown, fallbackKey?: string): SessionState | null {
   if (!isObject(raw)) return null;
   const vials = parseLayers(raw.vials ?? raw.M);
   if (!vials) return null;
+  const key = typeof raw.key === 'string' ? raw.key : (fallbackKey ?? `journey:${num(raw.level, 0)}`);
   const historyRaw = Array.isArray(raw.history) ? raw.history : Array.isArray(raw.hist) ? raw.hist : [];
-  const history = historyRaw.map(parseLayers).filter((h): h is Layer[][] => h !== null);
   return {
-    level: num(raw.level, 0),
+    key,
     vials,
     extraVials: num(raw.extraVials ?? raw.extras, 0),
-    usedPower: Boolean(raw.usedPower ?? raw.used),
-    history,
+    assisted: Boolean(raw.assisted ?? raw.usedPower ?? raw.used),
+    moves: Math.max(0, Math.floor(num(raw.moves, 0))),
+    history: historyRaw.map(parseLayers).filter((h): h is Layer[][] => h !== null),
   };
+}
+
+function parseSeen(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((s): s is string => typeof s === 'string');
+  if (isObject(raw)) {
+    // v1 stored flags as {hid: 1, c5: 1}.
+    return Object.keys(raw).map((k) =>
+      k === 'hid' ? 'hidden' : k.startsWith('c') ? `tall-${k.slice(1)}` : k,
+    );
+  }
+  return [];
+}
+
+function parseStars(raw: unknown): Record<string, number> {
+  if (!isObject(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw))
+    if (typeof v === 'number' && v >= 1 && v <= 3) out[k] = Math.floor(v);
+  return out;
 }
 
 export function parseSave(raw: unknown, salt = randomSalt()): SaveData {
   const base = createDefaultSave(salt);
   if (!isObject(raw)) return base;
-  const seenRaw = raw.seen;
-  const seen = Array.isArray(seenRaw)
-    ? seenRaw.filter((s): s is string => typeof s === 'string')
-    : isObject(seenRaw)
-      ? Object.keys(seenRaw).map((k) =>
-          k === 'hid' ? 'hidden' : k.startsWith('c') ? `tall-${k.slice(1)}` : k,
-        )
-      : [];
+
+  const sessions: SaveData['sessions'] = {};
+  if (isObject(raw.sessions)) {
+    const journey = parseSession(raw.sessions.journey);
+    const daily = parseSession(raw.sessions.daily);
+    if (journey) sessions.journey = journey;
+    if (daily) sessions.daily = daily;
+  } else {
+    // v1/v2 had a single journey session.
+    const legacy = parseSession(raw.session ?? raw.cur);
+    if (legacy) sessions.journey = legacy;
+  }
+
+  const daily =
+    isObject(raw.daily) && typeof raw.daily.date === 'string'
+      ? { date: raw.daily.date, stars: num(raw.daily.stars, 1) }
+      : null;
+
   return {
-    version: 2,
+    version: 3,
     level: Math.max(1, Math.floor(num(raw.level, 1))),
     petals: Math.max(0, Math.floor(num(raw.petals, base.petals))),
     inventory: Economy.sanitize(
@@ -112,8 +162,11 @@ export function parseSave(raw: unknown, salt = randomSalt()): SaveData {
     ),
     salt: num(raw.salt, base.salt) >>> 0,
     soundOn: (raw.soundOn ?? raw.sound) !== false,
-    seen,
-    session: parseSession(raw.session ?? raw.cur),
+    seen: parseSeen(raw.seen),
+    stars: parseStars(raw.stars),
+    daily,
+    lastMode: raw.lastMode === 'daily' ? 'daily' : 'journey',
+    sessions,
   };
 }
 
