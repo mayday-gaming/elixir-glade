@@ -76,13 +76,14 @@ export function displayColor(layer: DisplayLayer, palette: readonly string[]): s
 }
 
 export class VialPainter {
-  private sprites: GlassSprites | null = null;
+  /** One glass sprite pair per vial size (standard and small spares). */
+  private readonly sprites = new Map<string, GlassSprites>();
 
   drawGround(p: PaintContext, v: VialView, color: string): void {
     const { ctx, metrics: m } = p;
     const ap = Easing.outCubic(clamp(v.appear, 0, 1)) * (1 - Easing.inOutCubic(p.exitProgress));
     if (ap < 0.01) return;
-    const gy = v.homeY + m.body + m.width * 0.14;
+    const gy = v.homeY + v.body + m.width * 0.14;
     const height = clamp((v.homeY - (v.y + v.lift)) / (m.width * 3), 0, 1);
     const w = m.width * (0.78 - height * 0.3);
     ctx.globalAlpha = ap * (0.36 - height * 0.22);
@@ -106,7 +107,7 @@ export class VialPainter {
   drawVial(p: PaintContext, v: VialView, state: VialState): void {
     const { ctx, dpr, time, metrics: m } = p;
     const W = m.width;
-    const body = m.body;
+    const body = v.body;
     const r = W / 2;
     const appear = clamp(v.appear, 0, 1);
     const alpha = Easing.outCubic(appear) * (1 - Easing.inOutCubic(p.exitProgress));
@@ -153,7 +154,7 @@ export class VialPainter {
       ctx.globalAlpha = alpha;
     }
 
-    const glass = this.glassSprites(m, dpr);
+    const glass = this.glassSprites(m.width, body, dpr);
     // Fast path: upright, unscaled vials are blitted pixel-aligned (no resampling).
     const aligned = Math.abs(angle) < 0.002 && Math.abs(s - 1) < 0.002;
     const blit = (sprite: HTMLCanvasElement) => {
@@ -216,12 +217,12 @@ export class VialPainter {
     if (total < 0.002) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const at = (h: number) => toWorld(0, m.body - h * m.segment);
+    const at = (h: number) => toWorld(0, v.body - h * m.segment);
     const scaledW = m.width * s;
     const cosA = Math.max(0.3, Math.abs(Math.cos(angle)));
     const rx = scaledW / 2 / cosA + 1;
     const ry = scaledW * 0.15;
-    const ext = (m.body + m.width * 2) * s;
+    const ext = (v.body + m.width * 2) * s;
     const bottom = at(0).y + ext * 2;
 
     const bands: LiquidBand[] = [];
@@ -406,13 +407,13 @@ export class VialPainter {
     ctx.fill();
   }
 
-  /** Glass is identical for every vial of a level: render it once, reuse it everywhere. */
-  private glassSprites(m: VialMetrics, dpr: number): GlassSprites {
-    const W = m.width;
-    const body = m.body;
+  /** Glass is identical for every vial of the same size: render it once, reuse it everywhere. */
+  private glassSprites(W: number, body: number, dpr: number): GlassSprites {
     const r = W / 2;
     const key = `${W}|${body}|${dpr}`;
-    if (this.sprites?.key === key) return this.sprites;
+    const cached = this.sprites.get(key);
+    if (cached) return cached;
+    if (this.sprites.size > 8) this.sprites.clear();
 
     const padX = W * 0.25;
     const padTop = W * 0.3;
@@ -511,7 +512,8 @@ export class VialPainter {
       g.stroke();
     });
 
-    this.sprites = { key, back, front, x: -(padX + r), y: -padTop, w, h };
-    return this.sprites;
+    const sprites = { key, back, front, x: -(padX + r), y: -padTop, w, h };
+    this.sprites.set(key, sprites);
+    return sprites;
   }
 }

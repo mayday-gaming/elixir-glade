@@ -67,7 +67,12 @@ export function computeLayout(count: number, capacity: number, bounds: LayoutBou
   return { metrics, positions };
 }
 
-/** Tilt angle at which a vial holding `fill` layers starts to pour from its lip. */
-export function pourAngle(fill: number, m: VialMetrics): number {
-  return Math.min(1.45, Math.atan2(2 * (m.body - fill * m.segment), m.width));
+/** Height of a vial body that holds `capacity` layers. */
+export function bodyHeight(capacity: number, width: number): number {
+  return width * (0.95 * capacity + 0.55);
+}
+
+/** Tilt angle at which a vial of height `body` holding `fill` layers starts to pour from its lip. */
+export function pourAngle(fill: number, m: VialMetrics, body = m.body): number {
+  return Math.min(1.45, Math.atan2(2 * (body - fill * m.segment), m.width));
 }

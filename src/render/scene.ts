@@ -14,7 +14,7 @@ import { Ambient } from './ambient';
 import { ParallaxBackground } from './background';
 import { Camera } from './camera';
 import { FloatingTexts } from './floating-text';
-import { computeLayout, type VialMetrics } from './layout';
+import { bodyHeight, computeLayout, type VialMetrics } from './layout';
 import { ParticleSystem } from './particles';
 import { PourAnimation } from './pour-animation';
 import { glowSprite } from './sprites';
@@ -124,7 +124,7 @@ export class Scene implements BoardPresenter {
     this.views.forEach((v, i) => {
       const dx = Math.abs(x - v.homeX);
       const top = v.homeY - m.width * 0.9 + v.lift;
-      const bottom = v.homeY + m.body + m.width * 0.25;
+      const bottom = v.homeY + v.body + m.width * 0.25;
       if (dx < Math.max(m.width * 0.85, m.width / 2 + 12) && y > top && y < bottom && dx < bestDistance) {
         bestDistance = dx;
         best = i;
@@ -285,7 +285,7 @@ export class Scene implements BoardPresenter {
     this.particles.spark(v.homeX, v.homeY - m.width * 0.3, hex, 28 + combo * 10, 170 + combo * 30, {
       lift: 60,
     });
-    this.particles.spark(v.homeX, v.homeY + m.body * 0.5, '#ffffff', 12, 90);
+    this.particles.spark(v.homeX, v.homeY + v.body * 0.5, '#ffffff', 12, 90);
     const vw = this.o.viewport.width;
     if (combo >= 2) {
       this.floating.add(v.homeX, v.homeY - m.width * 0.9, this.o.texts.combo(combo), hex, 1.25, vw);
@@ -301,7 +301,6 @@ export class Scene implements BoardPresenter {
   private onBoardReset(effect: ResetEffect, changed: number[]): void {
     const game = this.game;
     if (!game) return;
-    const m = this.metrics;
     if (effect === 'restart') {
       this.views.length = game.board.size;
       this.relayout();
@@ -315,7 +314,7 @@ export class Scene implements BoardPresenter {
         if (!v) continue;
         v.setLayers(game.board.layers(i), '#ffffff', 0.25);
         v.wave = 1;
-        this.particles.spark(v.homeX, v.homeY + m.body * 0.5, '#ffffff', 8, 60);
+        this.particles.spark(v.homeX, v.homeY + v.body * 0.5, '#ffffff', 8, 60);
       }
     } else {
       for (const i of changed) {
@@ -328,7 +327,7 @@ export class Scene implements BoardPresenter {
           l.reveal = -q * 0.08;
         });
         v.wave = 1.3;
-        this.particles.spark(v.homeX, v.homeY + m.body * 0.5, '#ffffff', 8, 90);
+        this.particles.spark(v.homeX, v.homeY + v.body * 0.5, '#ffffff', 8, 90);
       }
     }
     this.syncCorks();
@@ -343,7 +342,7 @@ export class Scene implements BoardPresenter {
       l.reveal = -q * 0.12;
     });
     const glow = this.background?.glow ?? '#ffffff';
-    for (const v of this.views) this.particles.spark(v.homeX, v.homeY + this.metrics.body * 0.5, glow, 6, 80);
+    for (const v of this.views) this.particles.spark(v.homeX, v.homeY + v.body * 0.5, glow, 6, 80);
   }
 
   private onVialAdded(): void {
@@ -352,8 +351,7 @@ export class Scene implements BoardPresenter {
     this.relayout();
     v.placeAtHome();
     setTimeout(
-      () =>
-        this.particles.spark(v.homeX, v.homeY + this.metrics.body * 0.5, '#fff6c8', 24, 140, { lift: 40 }),
+      () => this.particles.spark(v.homeX, v.homeY + v.body * 0.5, '#fff6c8', 24, 140, { lift: 40 }),
       120,
     );
   }
@@ -370,7 +368,7 @@ export class Scene implements BoardPresenter {
           v.wave = 1.1;
           const top = game.board.topColor(i);
           const color = top === undefined ? '#ffffff' : (game.level.palette[top] ?? '#ffffff');
-          this.particles.spark(v.homeX, v.homeY + this.metrics.body * 0.4, color, 8, 90);
+          this.particles.spark(v.homeX, v.homeY + v.body * 0.4, color, 8, 90);
         }, i * 70),
       );
     }, 300);
@@ -390,10 +388,12 @@ export class Scene implements BoardPresenter {
     Object.assign(this.metrics, layout.metrics);
     layout.positions.forEach((p, i) => {
       const v = this.views[i];
-      if (v) {
-        v.homeX = p.x;
-        v.homeY = p.y;
-      }
+      if (!v) return;
+      // Smaller vials stand on the same shelf: their mouth sits lower.
+      v.capacity = game.board.vialCapacity(i);
+      v.body = bodyHeight(v.capacity, layout.metrics.width);
+      v.homeX = p.x;
+      v.homeY = p.y + (layout.metrics.body - v.body);
     });
   }
 
