@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1a1438" />
+    <meta
+      name="description"
+      content="Un puzzle zen e fiabesco: versa le pozioni finché ogni ampolla ha un solo colore."
+    />
+    <title>Elixir Glade</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div class="vig" aria-hidden="true"></div>
+
+    <header class="top" id="hud">
+      <button class="ib glass" id="btn-restart" type="button" aria-label="Ricomincia il livello">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      </button>
+      <button class="ib glass" id="btn-help" type="button" aria-label="Guida">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M9.2 9a3 3 0 1 1 4.3 2.7c-.9.5-1.5 1.2-1.5 2.2v.6" />
+          <circle cx="12" cy="18" r=".6" fill="currentColor" />
+        </svg>
+      </button>
+      <div class="lvl">
+        <div class="n" id="level-number"></div>
+        <div class="nm" id="level-name"></div>
+      </div>
+      <div class="pet glass" aria-label="Petali">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#petal" /></svg><span id="petals">0</span>
+      </div>
+      <button class="ib glass" id="btn-sound" type="button" aria-label="Suono"></button>
+    </header>
+
+    <nav class="powers" id="powers" aria-label="Incantesimi"></nav>
+    <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+    <div
+      class="modal"
+      id="intro"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="intro-title"
+      aria-hidden="true"
+    >
+      <div class="card">
+        <svg class="emb" viewBox="0 0 150 96" aria-hidden="true">
+          <defs>
+            <linearGradient id="gl" x1="0" x2="1">
+              <stop offset="0" stop-color="#fff" stop-opacity=".35" />
+              <stop offset=".5" stop-color="#fff" stop-opacity=".05" />
+              <stop offset="1" stop-color="#fff" stop-opacity=".2" />
+            </linearGradient>
+          </defs>
+          <g transform="translate(30 14)">
+            <rect x="-10" y="24" width="20" height="30" fill="#ff7aa8" />
+            <rect x="-10" y="40" width="20" height="40" rx="10" fill="#ff7aa8" />
+            <rect x="-10" y="6" width="20" height="18" fill="#ffd166" />
+            <path
+              d="M-10 0v70a10 10 0 0 0 20 0V0"
+              fill="url(#gl)"
+              stroke="#fff"
+              stroke-opacity=".8"
+              stroke-width="1.5"
+            />
+            <rect x="-7" y="-10" width="14" height="12" rx="4" fill="#b98055" />
+          </g>
+          <g transform="translate(75 6)">
+            <rect x="-10" y="38" width="20" height="40" rx="10" fill="#5ab8ff" />
+            <rect x="-10" y="22" width="20" height="24" fill="#8b5cf6" />
+            <path
+              d="M-10 0v78a10 10 0 0 0 20 0V0"
+              fill="url(#gl)"
+              stroke="#fff"
+              stroke-opacity=".8"
+              stroke-width="1.5"
+            />
+          </g>
+          <g transform="translate(120 14)">
+            <rect x="-10" y="30" width="20" height="50" rx="10" fill="#3fd0c9" />
+            <rect x="-10" y="44" width="20" height="16" fill="#ffd166" />
+            <path
+              d="M-10 0v70a10 10 0 0 0 20 0V0"
+              fill="url(#gl)"
+              stroke="#fff"
+              stroke-opacity=".8"
+              stroke-width="1.5"
+            />
+          </g>
+          <g fill="#fff6c8">
+            <circle cx="52" cy="10" r="1.8" />
+            <circle cx="100" cy="4" r="1.3" />
+            <circle cx="142" cy="30" r="1.5" />
+            <circle cx="8" cy="40" r="1.2" />
+          </g>
+        </svg>
+        <h1 id="intro-title"></h1>
+        <p class="sub" id="intro-text"></p>
+        <div class="plist" id="intro-powers"></div>
+        <button class="cta" id="btn-play" type="button"></button>
+      </div>
+    </div>
+
+    <div
+      class="modal"
+      id="win"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="win-title"
+      aria-hidden="true"
+    >
+      <div class="card">
+        <h2 id="win-title"></h2>
+        <p class="sub" id="win-name"></p>
+        <div class="gain">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#petal" /></svg><span id="win-gain"></span>
+        </div>
+        <div class="gift" id="win-gift"></div>
+        <button class="cta" id="btn-next" type="button"></button>
+      </div>
+    </div>
+
+    <div
+      class="modal sheet"
+      id="shop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shop-name"
+      aria-hidden="true"
+    >
+      <div class="card">
+        <div class="big" id="shop-icon"></div>
+        <h2 id="shop-name"></h2>
+        <p class="sub" id="shop-desc"></p>
+        <div class="row">
+          <button class="cta" id="shop-buy" type="button"></button>
+          <button class="ghost" id="shop-later" type="button"></button>
+        </div>
+        <div class="note" id="shop-note"></div>
+      </div>
+    </div>
+
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <g id="petal">
+          <g fill="#ffb3d9">
+            <ellipse cx="12" cy="6.5" rx="3.4" ry="5" />
+            <ellipse cx="12" cy="6.5" rx="3.4" ry="5" transform="rotate(72 12 12)" />
+            <ellipse cx="12" cy="6.5" rx="3.4" ry="5" transform="rotate(144 12 12)" />
+            <ellipse cx="12" cy="6.5" rx="3.4" ry="5" transform="rotate(216 12 12)" />
+            <ellipse cx="12" cy="6.5" rx="3.4" ry="5" transform="rotate(288 12 12)" />
+          </g>
+          <circle cx="12" cy="12" r="2.6" fill="#ffe08a" />
+        </g>
+      </defs>
+    </svg>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
