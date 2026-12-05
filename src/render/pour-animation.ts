@@ -49,7 +49,7 @@ export class PourAnimation implements ViewAnimation {
     const { source: s, target: t, result, metrics: m } = o;
     s.dir = t.homeX > o.viewportWidth / 2 ? 1 : -1;
     this.startFill = s.fill;
-    this.startAngle = pourAngle(this.startFill, m);
+    this.startAngle = pourAngle(this.startFill, m, s.body);
     this.sourceCount = s.layers.length;
     this.startX = s.x;
     this.startY = s.y + s.lift;
@@ -101,7 +101,7 @@ export class PourAnimation implements ViewAnimation {
         const to = t.layers[this.targetCount + q];
         if (to) to.amount = clamp(poured - q, 0, 1);
       }
-      s.angle = pourAngle(this.startFill - poured, m);
+      s.angle = pourAngle(this.startFill - poured, m, s.body);
       this.stream.head = clamp((this.t - LIFT_TIME) / 0.08, 0, 1);
       this.stream.tail = 0;
       t.wave = Math.max(t.wave, 0.5);
@@ -120,7 +120,7 @@ export class PourAnimation implements ViewAnimation {
     } else if (this.t < LIFT_TIME + P + RETURN_TIME) {
       if (!this.returning) this.beginReturn();
       const e = Easing.inOutCubic((this.t - LIFT_TIME - P) / RETURN_TIME);
-      const endAngle = pourAngle(this.startFill - k, m);
+      const endAngle = pourAngle(this.startFill - k, m, s.body);
       s.x = lerp(lipX, s.homeX, e);
       s.y = lerp(lipY, s.homeY, e) - Math.sin(Math.PI * e) * m.width * 0.55;
       s.angle = endAngle * (1 - Easing.inOutCubic(clamp(e / 0.8, 0, 1)));
@@ -132,9 +132,9 @@ export class PourAnimation implements ViewAnimation {
 
     if (this.t >= LIFT_TIME) {
       this.stream.x0 = s.x + s.dir * (m.width / 2) * s.scale - s.dir * (m.width / 2) * (1 - s.scale);
-      this.stream.y0 = s.y - (s.scale - 1) * m.body * 0.5;
+      this.stream.y0 = s.y - (s.scale - 1) * s.body * 0.5;
       this.stream.x1 = t.homeX + s.dir * m.width * 0.04;
-      this.stream.y1 = t.y + t.lift + m.body - t.fill * m.segment;
+      this.stream.y1 = t.y + t.lift + t.body - t.fill * m.segment;
     }
     return false;
   }
@@ -144,7 +144,7 @@ export class PourAnimation implements ViewAnimation {
   }
 
   private beginReturn(): void {
-    const { source: s, target: t, result, palette, particles, metrics: m } = this.o;
+    const { source: s, target: t, result, palette, particles } = this.o;
     this.returning = true;
     s.scaleTarget = 1;
     s.layers.length = Math.max(0, this.sourceCount - result.amount);
@@ -158,7 +158,7 @@ export class PourAnimation implements ViewAnimation {
         uncovered.hidden = false;
         uncovered.from = HIDDEN_COLOR;
         uncovered.reveal = 0;
-        particles.spark(s.x, s.y + m.body * 0.4, palette[uncovered.color] ?? '#fff', 12, 80);
+        particles.spark(s.x, s.y + s.body * 0.4, palette[uncovered.color] ?? '#fff', 12, 80);
       }
     }
     s.wave = 0.8;

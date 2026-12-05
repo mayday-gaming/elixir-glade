@@ -68,27 +68,22 @@ function bootstrap(): void {
   connectAudio(bus, audio);
 
   const toast = new Toast();
-  const intro = new IntroDialog(strings, () => audio.soft());
-  hud = new Hud(
-    bus,
-    strings,
-    {
-      restart: () => {
-        audio.unlock();
-        game.restart();
-      },
-      help: () => intro.open(strings.backToGame),
-      toggleSound: () => {
-        const on = !audio.isEnabled;
-        audio.unlock();
-        audio.setEnabled(on);
-        game.setSoundOn(on);
-        if (on) audio.soft();
-        return on;
-      },
+  const intro = new IntroDialog(game, strings, () => audio.soft());
+  hud = new Hud(game, bus, strings, {
+    restart: () => {
+      audio.unlock();
+      game.restart();
     },
-    game.soundOn,
-  );
+    help: () => intro.open(),
+    toggleSound: () => {
+      const on = !audio.isEnabled;
+      audio.unlock();
+      audio.setEnabled(on);
+      game.setSoundOn(on);
+      if (on) audio.soft();
+      return on;
+    },
+  });
   powerBar = new PowerBar(game, bus, strings);
   new WinDialog(game, bus, strings);
   new ShopDialog(game, bus, strings);
@@ -99,7 +94,9 @@ function bootstrap(): void {
       () =>
         novelty.kind === 'hidden'
           ? toast.show(strings.noveltyHidden, 4200)
-          : toast.show(strings.noveltyTall(novelty.capacity), 3200),
+          : novelty.kind === 'small'
+            ? toast.show(strings.noveltySmall, 4200)
+            : toast.show(strings.noveltyTall(novelty.capacity), 3200),
       900,
     ),
   );
@@ -110,7 +107,7 @@ function bootstrap(): void {
   game.start();
   hud.setPetals(game.economy.petals);
   powerBar.render();
-  intro.open(game.savedLevel > 1 ? strings.continueAt(game.savedLevel) : strings.play);
+  intro.open();
 
   let resizeTimer = 0;
   window.addEventListener('resize', () => {

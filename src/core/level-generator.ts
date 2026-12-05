@@ -4,7 +4,7 @@
  * Every generated level is proven solvable by the solver before it is returned.
  */
 import { hueShift } from './color';
-import { type DifficultyCurve, ProgressiveDifficulty } from './difficulty';
+import { type DifficultyCurve, type DifficultyProfile, ProgressiveDifficulty } from './difficulty';
 import { levelName } from './level-names';
 import { PALETTE } from './palette';
 import { createRng, hash2, type Rng, shuffleInPlace } from './random';
@@ -30,6 +30,7 @@ const DEFAULT_OPTIONS: GeneratorOptions = {
 
 interface Candidate {
   readonly stacks: ColorStack[];
+  readonly capacities: number[];
   readonly moves: number;
 }
 
@@ -54,7 +55,7 @@ export class LevelGenerator {
       .slice(0, colorCount)
       .map((hex) => hueShift(hex, rng() * 12 - 6, rng() * 0.04 - 0.02));
 
-    const best = this.pickDeal(rng, colorCount, capacity, profile.candidateCount, profile);
+    const best = this.pickDeal(rng, colorCount, capacity, profile);
     const vials: Layer[][] = best.stacks.map((stack) =>
       stack.map((color, k) => ({ color, hidden: k < stack.length - 1 && rng() < profile.hiddenRatio })),
     );
@@ -63,6 +64,7 @@ export class LevelGenerator {
       index,
       seed,
       capacity,
+      capacities: best.capacities,
       colorCount,
       palette,
       vials,
@@ -70,32 +72,28 @@ export class LevelGenerator {
       name: levelName(index, this.salt),
       themeIndex: (index * 5 + (this.salt % THEME_COUNT)) % THEME_COUNT,
       hueShift: rng() * 36 - 18,
-      referenceMoves: best.moves,
+      par: best.moves,
     };
   }
 
-  private pickDeal(
-    rng: Rng,
-    colorCount: number,
-    capacity: number,
-    wanted: number,
-    profile: { preferHarder: boolean; maxAdjacentPairs: number },
-  ): Candidate {
+  private pickDeal(rng: Rng, colorCount: number, capacity: number, profile: DifficultyProfile): Candidate {
     const { solverNodeLimit, maxAttempts, failuresBeforeExtraVial, maxEmptyVials } = this.options;
-    let empties = 2;
+    const spares = [...profile.spareCapacities];
     let failures = 0;
     let found = 0;
     let best: Candidate | null = null;
 
-    for (let attempt = 0; attempt < maxAttempts && found < wanted; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts && found < profile.candidateCount; attempt++) {
       const stacks = this.deal(rng, colorCount, capacity);
       if (!this.isInteresting(stacks, profile.maxAdjacentPairs)) continue;
-      for (let e = 0; e < empties; e++) stacks.push([]);
+      spares.forEach(() => stacks.push([]));
+      const capacities = [...Array<number>(colorCount).fill(capacity), ...spares];
 
-      const result = solve(stacks, capacity, solverNodeLimit);
+      const result = solve(stacks, capacity, solverNodeLimit, capacities);
       if (!result.solved) {
-        if (++failures >= failuresBeforeExtraVial && empties < maxEmptyVials) {
-          empties++;
+        // Too tight: after repeated failures, grant one more standard spare vial.
+        if (++failures >= failuresBeforeExtraVial && spares.length < maxEmptyVials) {
+          spares.push(capacity);
           failures = 0;
         }
         continue;
@@ -103,7 +101,7 @@ export class LevelGenerator {
       found++;
       const moves = result.path.length;
       const better = !best || (profile.preferHarder ? moves > best.moves : moves < best.moves);
-      if (better) best = { stacks, moves };
+      if (better) best = { stacks, capacities, moves };
     }
 
     // Practically unreachable; a sorted board is still a valid (trivial) level.
@@ -129,6 +127,6 @@ export class LevelGenerator {
   private fallback(colorCount: number, capacity: number): Candidate {
     const stacks: ColorStack[] = Array.from({ length: colorCount }, (_, c) => Array(capacity).fill(c));
     stacks.push([], []);
-    return { stacks, moves: 0 };
+    return { stacks, capacities: stacks.map(() => capacity), moves: 0 };
   }
 }

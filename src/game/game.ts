@@ -1,16 +1,18 @@
 /**
  * Game: the application service / facade the UI talks to.
- * It orchestrates the domain (Board, commands, generator, economy) and publishes events;
+ * It orchestrates the domain (Board, commands, generator, scoring, economy) and publishes events;
  * it never draws, plays sounds or touches the DOM.
  */
 import { Board, type PourResult } from '@/core/board';
 import { CommandHistory, PourCommand, RearrangeCommand, RestoredCommand } from '@/core/commands';
 import { LevelGenerator } from '@/core/level-generator';
 import { hash2 } from '@/core/random';
+import { type Stars, starsFor } from '@/core/scoring';
 import type { ColorId, Level, Move } from '@/core/types';
 import { Economy } from './economy';
 import type { EventBus } from './event-bus';
 import type { GameEvents, ResetEffect } from './events';
+import { DailySource, type GameMode, JourneySource, type LevelSource, localDateKey } from './level-source';
 import type { BoardPresenter, Scheduler } from './ports';
 import type { PowerContext } from './powers/power';
 import { powerById } from './powers/powers';
@@ -23,16 +25,22 @@ export const GameRules = {
   persistedHistory: 25,
   comboWindowMs: 7000,
   baseReward: 8,
-  pureBonus: 5,
+  rewardPerExtraStar: 3,
+  dailyBaseReward: 20,
+  dailyRewardPerStar: 5,
   giftEveryLevels: 3,
   autoPlayPauseMs: 70,
   stuckCheckDelayMs: 400,
 } as const;
 
+/** Charms that do part of the work for the player: using one caps the level at two stars. */
+export const ASSISTING_POWERS: ReadonlySet<PowerId> = new Set(['flask', 'hint', 'swirl', 'magic']);
+
 const Messages = {
   busy: 'Un attimo, la pozione sta scorrendo…',
   wait: 'Un attimo…',
   stuck: 'Nessuna mossa possibile: prova Annulla, Ampolla o Vortice.',
+  dailyName: 'Radura del giorno',
 } as const;
 
 export interface GameDependencies {
@@ -41,8 +49,15 @@ export interface GameDependencies {
   readonly presenter: BoardPresenter;
   readonly createGenerator?: (salt: number) => LevelGenerator;
   readonly now?: () => number;
+  readonly today?: () => string;
   readonly random?: () => number;
   readonly schedule?: Scheduler;
+}
+
+export interface DailyStatus {
+  readonly date: string;
+  readonly completed: boolean;
+  readonly stars: number;
 }
 
 /** Read-only view of the game used by renderers. */
@@ -58,6 +73,7 @@ export class Game implements GameView {
   private readonly bus: EventBus<GameEvents>;
   private readonly presenter: BoardPresenter;
   private readonly now: () => number;
+  private readonly today: () => string;
   private readonly random: () => number;
   private readonly schedule: Scheduler;
   private readonly flow = createGameFlow();
@@ -66,10 +82,12 @@ export class Game implements GameView {
   private readonly save: SaveData;
   readonly economy: Economy;
 
+  private source!: LevelSource;
   private currentLevel!: Level;
   private currentBoard!: Board;
   private extraVials = 0;
-  private usedPower = false;
+  private assisted = false;
+  private moves = 0;
   private selected = -1;
   private hintMove: Move | null = null;
   private autoPlaying = false;
@@ -82,6 +100,7 @@ export class Game implements GameView {
     this.bus = deps.bus;
     this.presenter = deps.presenter;
     this.now = deps.now ?? (() => Date.now());
+    this.today = deps.today ?? (() => localDateKey());
     this.random = deps.random ?? Math.random;
     this.schedule = deps.schedule ?? ((fn, ms) => void setTimeout(fn, ms));
     this.save = deps.repository.load();
@@ -107,6 +126,12 @@ export class Game implements GameView {
   get phase(): GamePhase {
     return this.flow.state;
   }
+  get mode(): GameMode {
+    return this.source.mode;
+  }
+  get moveCount(): number {
+    return this.moves;
+  }
   get canUndo(): boolean {
     return this.history.size > 0;
   }
@@ -116,14 +141,36 @@ export class Game implements GameView {
   get soundOn(): boolean {
     return this.save.soundOn;
   }
-  get savedLevel(): number {
+  get journeyLevel(): number {
     return this.save.level;
+  }
+
+  bestStars(levelIndex: number): number {
+    return this.save.stars[String(levelIndex)] ?? 0;
+  }
+
+  dailyStatus(): DailyStatus {
+    const date = this.today();
+    const record = this.save.daily;
+    const completed = record?.date === date;
+    return { date, completed, stars: completed ? record.stars : 0 };
   }
 
   // ---------------------------------------------------------------- commands
 
+  /** Resumes where the player left off: today's daily glade if it was in progress, else the journey. */
   start(): void {
-    this.loadLevel(this.save.level, true);
+    const dailyKey = this.dailySource().key;
+    const resumeDaily = this.save.lastMode === 'daily' && this.save.sessions.daily?.key === dailyKey;
+    this.load(resumeDaily ? this.dailySource() : this.journeySource(), true);
+  }
+
+  playJourney(): boolean {
+    return this.switchTo(this.journeySource());
+  }
+
+  playDaily(): boolean {
+    return this.switchTo(this.dailySource());
   }
 
   setSoundOn(on: boolean): void {
@@ -170,7 +217,7 @@ export class Game implements GameView {
     }
     if (power.activate(this.powerContext)) {
       this.economy.consume(id);
-      this.usedPower = true;
+      if (ASSISTING_POWERS.has(id)) this.assisted = true;
       this.bus.emit('power:used', { id });
       this.persist();
     }
@@ -187,8 +234,10 @@ export class Game implements GameView {
 
   restart(): void {
     if (!this.flow.is('playing') || this.autoPlaying || this.presenter.isAnimating()) return;
-    this.currentBoard = new Board(this.currentLevel.vials, this.currentLevel.capacity);
+    this.currentBoard = this.freshBoard(this.currentLevel);
     this.extraVials = 0;
+    this.assisted = false;
+    this.setMoves(0);
     this.history.clear();
     this.afterBoardReset(
       'restart',
@@ -196,37 +245,69 @@ export class Game implements GameView {
     );
   }
 
+  /** After a win: the next journey level (or back to the journey after the daily glade). */
   async nextLevel(): Promise<void> {
     if (!this.flow.is('won')) return;
     this.flow.transition('leaving');
     this.bus.emit('level:exiting', {});
     await this.presenter.animateExit();
-    this.loadLevel(this.save.level, false);
+    this.load(this.journeySource(), true);
   }
 
-  // ---------------------------------------------------------------- internals
+  // ---------------------------------------------------------------- level lifecycle
 
-  private loadLevel(index: number, resume: boolean): void {
-    const level = this.generator.generate(index);
-    const session = this.save.session;
-    const expectedLayers = level.colorCount * level.capacity;
-    const canResume = resume && session?.level === index && session.vials.flat().length === expectedLayers;
+  private journeySource(): LevelSource {
+    return new JourneySource(this.generator, this.save.level);
+  }
 
+  private dailySource(): LevelSource {
+    return new DailySource(this.today(), Messages.dailyName);
+  }
+
+  private switchTo(source: LevelSource): boolean {
+    if (this.autoPlaying || this.presenter.isAnimating()) return false;
+    if (this.source?.key === source.key && this.flow.is('playing')) return true;
+    this.persist();
+    if (this.flow.is('won')) this.flow.transition('leaving');
+    this.load(source, true);
+    return true;
+  }
+
+  private freshBoard(level: Level): Board {
+    return new Board(level.vials, level.capacity, level.capacities);
+  }
+
+  private load(source: LevelSource, resume: boolean): void {
+    const level = source.create();
+    const session = this.save.sessions[source.mode];
+    const capacities = [...level.capacities, ...Array<number>(session?.extraVials ?? 0).fill(level.capacity)];
+    const canResume =
+      resume &&
+      session?.key === source.key &&
+      session.vials.length === capacities.length &&
+      session.vials.flat().length === level.colorCount * level.capacity;
+
+    this.source = source;
     this.currentLevel = level;
-    this.currentBoard = new Board(canResume ? session.vials : level.vials, level.capacity);
+    this.currentBoard = canResume
+      ? new Board(session.vials, level.capacity, capacities)
+      : this.freshBoard(level);
     this.history.clear();
     if (canResume)
       session.history.forEach((s) => this.history.push(new RestoredCommand(this.currentBoard, s)));
     this.extraVials = canResume ? session.extraVials : 0;
-    this.usedPower = canResume ? session.usedPower : false;
+    this.assisted = canResume ? session.assisted : false;
+    this.moves = canResume ? session.moves : 0;
     this.selected = -1;
     this.hintMove = null;
     this.autoPlaying = false;
     this.completed = new Set(this.currentBoard.completedIndices());
     this.combo = 0;
+    this.save.lastMode = source.mode;
     if (!this.flow.is('playing')) this.flow.transition('playing');
 
-    this.bus.emit('level:loaded', { level, board: this.currentBoard, resumed: canResume });
+    this.bus.emit('level:loaded', { level, board: this.currentBoard, mode: source.mode, resumed: canResume });
+    this.bus.emit('moves:changed', { moves: this.moves, par: level.par });
     this.announceNovelties(level);
     this.persist();
   }
@@ -234,6 +315,8 @@ export class Game implements GameView {
   private announceNovelties(level: Level): void {
     if (level.hiddenRatio > 0 && this.markSeen('hidden')) {
       this.bus.emit('level:novelty', { kind: 'hidden' });
+    } else if (level.capacities.some((c) => c < level.capacity) && this.markSeen('small-vials')) {
+      this.bus.emit('level:novelty', { kind: 'small' });
     } else if (level.capacity >= 5 && this.markSeen(`tall-${level.capacity}`)) {
       this.bus.emit('level:novelty', { kind: 'tall', capacity: level.capacity });
     }
@@ -244,6 +327,8 @@ export class Game implements GameView {
     this.save.seen.push(key);
     return true;
   }
+
+  // ---------------------------------------------------------------- play
 
   private isSelectable(index: number): boolean {
     return (
@@ -265,10 +350,16 @@ export class Game implements GameView {
     this.bus.emit('hint:changed', { move });
   }
 
+  private setMoves(moves: number): void {
+    this.moves = Math.max(0, moves);
+    this.bus.emit('moves:changed', { moves: this.moves, par: this.currentLevel.par });
+  }
+
   private async pour(from: number, to: number): Promise<void> {
     const command = new PourCommand(this.currentBoard, from, to);
     command.execute();
     this.history.push(command);
+    this.setMoves(this.moves + 1);
     if (this.hintMove) this.setHint(null);
     this.bus.emit('pour:started', command.result);
     await this.presenter.animatePour(command.result);
@@ -315,18 +406,44 @@ export class Game implements GameView {
     this.select(-1);
     this.hintMove = null;
     const level = this.currentLevel;
-    const pure = !this.usedPower;
-    const reward = GameRules.baseReward + Math.floor(level.index / 3) + (pure ? GameRules.pureBonus : 0);
-    this.economy.addPetals(reward);
+    const stars = starsFor(this.moves, level.par, this.assisted);
+    let reward = 0;
     let gift: PowerId | null = null;
-    if (level.index % GameRules.giftEveryLevels === 0) {
-      gift = POWER_IDS[(hash2(level.index, this.save.salt) >>> 3) % POWER_IDS.length] as PowerId;
-      this.economy.grant(gift);
+    let best: Stars;
+
+    if (this.source.mode === 'daily') {
+      const date = this.today();
+      const previous = this.save.daily?.date === date ? this.save.daily.stars : 0;
+      if (!previous) reward = GameRules.dailyBaseReward + stars * GameRules.dailyRewardPerStar;
+      best = Math.max(previous, stars) as Stars;
+      this.save.daily = { date, stars: best };
+    } else {
+      const key = String(level.index);
+      best = Math.max(this.save.stars[key] ?? 0, stars) as Stars;
+      this.save.stars[key] = best;
+      reward =
+        GameRules.baseReward + Math.floor(level.index / 3) + (stars - 1) * GameRules.rewardPerExtraStar;
+      if (level.index % GameRules.giftEveryLevels === 0) {
+        gift = POWER_IDS[(hash2(level.index, this.save.salt) >>> 3) % POWER_IDS.length] as PowerId;
+        this.economy.grant(gift);
+      }
+      this.save.level = level.index + 1;
     }
-    this.save.level = level.index + 1;
-    this.save.session = null;
+
+    if (reward) this.economy.addPetals(reward);
+    delete this.save.sessions[this.source.mode];
     this.writeSave();
-    this.bus.emit('level:won', { level, reward, gift, pure });
+    this.bus.emit('level:won', {
+      level,
+      mode: this.source.mode,
+      reward,
+      gift,
+      stars,
+      best,
+      moves: this.moves,
+      par: level.par,
+      assisted: this.assisted,
+    });
   }
 
   private afterBoardReset(effect: ResetEffect, changed: number[]): void {
@@ -342,12 +459,13 @@ export class Game implements GameView {
   }
 
   private persist(): void {
-    if (this.flow.is('playing')) {
-      this.save.session = {
-        level: this.currentLevel.index,
+    if (this.flow.is('playing') && this.source) {
+      this.save.sessions[this.source.mode] = {
+        key: this.source.key,
         vials: this.currentBoard.snapshot().map((v) => v.map((l) => ({ ...l }))),
         extraVials: this.extraVials,
-        usedPower: this.usedPower,
+        assisted: this.assisted,
+        moves: this.moves,
         history: this.history
           .mementos(GameRules.persistedHistory)
           .map((s) => s.map((v) => v.map((l) => ({ ...l })))),
@@ -396,6 +514,7 @@ export class Game implements GameView {
       undo: () => {
         const before = game.currentBoard.snapshot();
         game.history.undo();
+        game.setMoves(game.moves - 1);
         const changed = before
           .map((vial, i) => (JSON.stringify(vial) !== JSON.stringify(game.currentBoard.layers(i)) ? i : -1))
           .filter((i) => i >= 0);

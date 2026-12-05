@@ -20,7 +20,7 @@ describe('StorageProgressRepository', () => {
   it('returns a fresh save when storage is empty or missing', () => {
     expect(new StorageProgressRepository(new FakeStorage()).load()).toMatchObject({
       level: 1,
-      session: null,
+      sessions: {},
     });
     expect(new StorageProgressRepository(null).load().level).toBe(1);
   });
@@ -55,7 +55,8 @@ describe('StorageProgressRepository', () => {
     expect(save.inventory.undo).toBe(1);
     expect(save.inventory.hint).toBe(9);
     expect(save.seen).toEqual(['hidden', 'tall-5']);
-    expect(save.session?.vials[0]).toEqual([{ color: 1, hidden: true }]);
+    expect(save.sessions.journey).toMatchObject({ key: 'journey:12', assisted: true, moves: 0 });
+    expect(save.sessions.journey?.vials[0]).toEqual([{ color: 1, hidden: true }]);
   });
 
   it('survives corrupt data', () => {

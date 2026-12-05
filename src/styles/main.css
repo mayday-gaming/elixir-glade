@@ -416,3 +416,72 @@ h2 {
   opacity: 0.75;
   margin-top: 10px;
 }
+
+/* Moves counter next to the level number. */
+.lvl .n {
+  white-space: nowrap;
+}
+.lvl .moves {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+/* Star rating on the win sheet: each star pops in after the previous one. */
+.stars {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 4px 0 2px;
+}
+.stars svg {
+  width: 44px;
+  height: 44px;
+  fill: rgba(255, 255, 255, 0.18);
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.stars svg:nth-child(2) {
+  transform: translateY(-8px);
+}
+.stars svg.on {
+  fill: #ffe08a;
+  stroke: #fff6d2;
+  filter: drop-shadow(0 0 10px rgba(255, 214, 120, 0.85));
+  animation: star-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+  animation-delay: calc(0.35s + var(--i) * 0.22s);
+}
+@keyframes star-pop {
+  from {
+    opacity: 0;
+    scale: 0.2;
+    rotate: -40deg;
+  }
+}
+.modal:not(.on) .stars svg.on {
+  animation: none;
+}
+.gain[hidden] {
+  display: none;
+}
+
+/* Secondary entry point to the daily glade. */
+.ghost.daily {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  opacity: 1;
+  padding: 12px 20px;
+}
+.ghost.daily svg {
+  width: 20px;
+  height: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stars svg.on {
+    animation: none;
+  }
+}

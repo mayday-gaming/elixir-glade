@@ -19,16 +19,32 @@ export type BoardSnapshot = readonly (readonly Layer[])[];
 
 export class Board {
   private vials: Vial[];
+  private readonly sizes: number[];
 
+  /**
+   * @param capacity layers of each colour, also the size of a standard vial
+   * @param capacities size of each vial (spares may be smaller); defaults to `capacity`
+   */
   constructor(
     vials: readonly (readonly Layer[])[],
     readonly capacity: number,
+    capacities?: readonly number[],
   ) {
     this.vials = cloneVials(vials);
+    this.sizes = this.vials.map((_, i) => capacities?.[i] ?? capacity);
   }
 
   get size(): number {
     return this.vials.length;
+  }
+
+  /** How many layers vial `index` can hold. */
+  vialCapacity(index: number): number {
+    return this.sizes[index] ?? this.capacity;
+  }
+
+  get capacities(): readonly number[] {
+    return this.sizes;
   }
 
   layers(index: number): readonly Readonly<Layer>[] {
@@ -53,7 +69,7 @@ export class Board {
   pourAmount(from: number, to: number): number {
     const src = this.vials[from];
     const dst = this.vials[to];
-    if (from === to || !src || !dst || !src.length || dst.length >= this.capacity) return 0;
+    if (from === to || !src || !dst || !src.length || dst.length >= this.vialCapacity(to)) return 0;
     if (this.isComplete(from)) return 0;
     const top = src[src.length - 1] as Layer;
     if (top.hidden) return 0;
@@ -61,7 +77,7 @@ export class Board {
     // Same-colour layers travel together, including hidden ones (it is the same liquid).
     let run = 0;
     for (let k = src.length - 1; k >= 0 && (src[k] as Layer).color === top.color; k--) run++;
-    return Math.min(run, this.capacity - dst.length);
+    return Math.min(run, this.vialCapacity(to) - dst.length);
   }
 
   canPour(from: number, to: number): boolean {
@@ -91,8 +107,9 @@ export class Board {
     return { from, to, amount, color, revealedBelow };
   }
 
-  addEmptyVial(): number {
+  addEmptyVial(capacity = this.capacity): number {
     this.vials.push([]);
+    this.sizes.push(capacity);
     return this.vials.length - 1;
   }
 
@@ -117,7 +134,7 @@ export class Board {
   /** Replaces a vial's contents (all revealed). Used by the shuffle power. */
   replaceColors(index: number, colors: readonly ColorId[]): void {
     if (index < 0 || index >= this.size) throw new RangeError(`No vial ${index}`);
-    if (colors.length > this.capacity) throw new RangeError('Too many layers');
+    if (colors.length > this.vialCapacity(index)) throw new RangeError('Too many layers');
     this.vials[index] = colors.map((color) => ({ color, hidden: false }));
   }
 

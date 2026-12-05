@@ -32,6 +32,10 @@ export class VialView {
   y = 0;
   homeX = 0;
   homeY = 0;
+  /** Body height: smaller spare vials are shorter. */
+  body = 200;
+  /** Layers this vial can hold. */
+  capacity = 4;
   lift = 0;
   liftVelocity = 0;
   liftTarget = 0;
@@ -76,7 +80,7 @@ export class VialView {
   addBubble(m: VialMetrics, speed = 1): void {
     this.bubbles.push({
       x: (Math.random() - 0.5) * m.width * 0.55,
-      y: m.body - m.width * 0.3,
+      y: this.body - m.width * 0.3,
       r: (1 + Math.random() * 2.2) * (speed < 1 ? 0.7 : 1),
       v: m.width * (speed < 1 ? 0.35 + Math.random() * 0.4 : 0.9 + Math.random()),
     });
@@ -136,7 +140,7 @@ export class VialView {
       this.addBubble(m, 0.5);
     }
     if (this.bubbles.length) {
-      const surface = m.body - this.fill * m.segment;
+      const surface = this.body - this.fill * m.segment;
       for (const b of this.bubbles) b.y -= b.v * dt;
       this.bubbles = this.bubbles.filter((b) => b.y > surface + 2);
     }

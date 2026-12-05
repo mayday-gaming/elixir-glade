@@ -47,7 +47,7 @@
         </svg>
       </button>
       <div class="lvl">
-        <div class="n" id="level-number"></div>
+        <div class="n"><span id="level-number"></span><span class="moves" id="level-moves"></span></div>
         <div class="nm" id="level-name"></div>
       </div>
       <div class="pet glass" aria-label="Petali">
@@ -121,7 +121,11 @@
         <h1 id="intro-title"></h1>
         <p class="sub" id="intro-text"></p>
         <div class="plist" id="intro-powers"></div>
-        <button class="cta" id="btn-play" type="button"></button>
+        <div class="row">
+          <button class="cta" id="btn-play" type="button"></button>
+          <button class="ghost daily" id="btn-daily" type="button"></button>
+        </div>
+        <p class="note" id="daily-note"></p>
       </div>
     </div>
 
@@ -136,6 +140,8 @@
       <div class="card">
         <h2 id="win-title"></h2>
         <p class="sub" id="win-name"></p>
+        <div class="stars" id="win-stars" role="img"></div>
+        <p class="note" id="win-moves"></p>
         <div class="gain">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#petal" /></svg><span id="win-gain"></span>
         </div>

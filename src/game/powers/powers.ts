@@ -46,7 +46,12 @@ export class FireflyHintPower implements Power {
   readonly allowedWhileBusy = false;
 
   activate(ctx: PowerContext): boolean {
-    const { solved, path } = solve(ctx.board.toColorStacks(), ctx.board.capacity, HINT_NODE_LIMIT);
+    const { solved, path } = solve(
+      ctx.board.toColorStacks(),
+      ctx.board.capacity,
+      HINT_NODE_LIMIT,
+      ctx.board.capacities,
+    );
     const first = path[0];
     if (!solved || !first) {
       ctx.notify(Msg.fireflyConfused);
@@ -102,7 +107,7 @@ export class VortexShufflePower implements Power {
       }
       // Never hand out a finished vial for free, and never create a dead end.
       if (unsorted.some((i) => stacks[i]?.length === board.capacity && isUniform(stacks[i] ?? []))) continue;
-      if (!solve(stacks, board.capacity, SHUFFLE_NODE_LIMIT).solved) continue;
+      if (!solve(stacks, board.capacity, SHUFFLE_NODE_LIMIT, board.capacities).solved) continue;
       ctx.rearrange(contents);
       return true;
     }
@@ -118,12 +123,12 @@ export class FairySpellPower implements Power {
 
   activate(ctx: PowerContext): boolean {
     const stacks = ctx.board.toColorStacks();
-    const { solved, path } = solve(stacks, ctx.board.capacity, HINT_NODE_LIMIT);
+    const { solved, path } = solve(stacks, ctx.board.capacity, HINT_NODE_LIMIT, ctx.board.capacities);
     if (!solved || !path.length) {
       ctx.notify(Msg.fairyLost);
       return false;
     }
-    ctx.autoPlay(prefixUntilNextCompletion(stacks, ctx.board.capacity, path));
+    ctx.autoPlay(prefixUntilNextCompletion(stacks, ctx.board.capacity, path, ctx.board.capacities));
     return true;
   }
 }
