@@ -8,7 +8,10 @@ colour — no timers, no rush, just an endless path of glades, each one differen
 ## Features
 
 - Infinite procedurally generated levels, each one proven solvable by a built-in solver
-- Difficulty grows with more colours (3 → 14), taller vials (4 → 6 layers) and hidden layers
+- Difficulty grows with more colours (3 → 14), taller vials (4 → 6 layers), hidden layers and
+  smaller spare vials that force you to plan ahead
+- Optional three-star goals: finish within the move target shown in the header
+- **Daily glade**: the same puzzle for every player, new each day, harder through the week
 - Six charms: Undo, Extra vial, Firefly hint, Moon reveal, Vortex shuffle, Fairy spell
 - 3D glass vials, sloshing liquids, parallax scenery, combos and procedural pentatonic sound
 - Works offline (fonts are bundled) and saves progress locally
